@@ -56,12 +56,10 @@ openIm2D(void)
 
 	assert(im2dvertbuf == nil);
 	im2dvertbuf = (IDirect3DVertexBuffer9*)createVertexBuffer(NUMVERTICES*sizeof(Im2DVertex), 0, true);
-	assert(im2dvertbuf);
 	addDynamicVB(NUMVERTICES*sizeof(Im2DVertex), 0, &im2dvertbuf);
 
 	assert(im2dindbuf == nil);
 	im2dindbuf = (IDirect3DIndexBuffer9*)createIndexBuffer(NUMINDICES*sizeof(uint16), true);
-	assert(im2dindbuf);
 	addDynamicIB(NUMINDICES*sizeof(uint16), &im2dindbuf);
 }
 
@@ -123,6 +121,8 @@ im2DRenderPrimitive(PrimitiveType primType, void *vertices, int32 numVertices)
 		return;
 	}
 	uint8 *lockedvertices = lockVertices(im2dvertbuf, 0, numVertices*sizeof(Im2DVertex), D3DLOCK_DISCARD);
+	if(!lockedvertices)
+		return;
 	memcpy(lockedvertices, vertices, numVertices*sizeof(Im2DVertex));
 	unlockVertices(im2dvertbuf);
 
@@ -175,10 +175,14 @@ im2DRenderIndexedPrimitive(PrimitiveType primType,
 		return;
 	}
 	uint16 *lockedindices = lockIndices(im2dindbuf, 0, numIndices*sizeof(uint16), D3DLOCK_DISCARD);
+	if(!lockedindices)
+		return;
 	memcpy(lockedindices, indices, numIndices*sizeof(uint16));
 	unlockIndices(im2dindbuf);
 
 	uint8 *lockedvertices = lockVertices(im2dvertbuf, 0, numVertices*sizeof(Im2DVertex), D3DLOCK_DISCARD);
+	if(!lockedvertices)
+		return;
 	memcpy(lockedvertices, vertices, numVertices*sizeof(Im2DVertex));
 	unlockVertices(im2dvertbuf);
 
@@ -250,12 +254,10 @@ openIm3D(void)
 
 	assert(im3dvertbuf == nil);
 	im3dvertbuf = (IDirect3DVertexBuffer9*)createVertexBuffer(NUMVERTICES*sizeof(Im3DVertex), 0, true);
-	assert(im3dvertbuf);
 	addDynamicVB(NUMVERTICES*sizeof(Im3DVertex), 0, &im3dvertbuf);
 
 	assert(im3dindbuf == nil);
 	im3dindbuf = (IDirect3DIndexBuffer9*)createIndexBuffer(NUMINDICES*sizeof(uint16), true);
-	assert(im3dindbuf);
 	addDynamicIB(NUMINDICES*sizeof(uint16), &im3dindbuf);
 }
 
@@ -281,6 +283,9 @@ SurfaceProperties im3dSurfaceProps = { 1.0f, 1.0f, 1.0f };
 void
 im3DTransform(void *vertices, int32 numVertices, Matrix *world, uint32 flags)
 {
+	num3DVertices = 0;
+	if(numVertices <= 0 || numVertices > NUMVERTICES)
+		return;
 	if(world == nil)
 		uploadMatrices();
 	else
@@ -307,6 +312,8 @@ im3DTransform(void *vertices, int32 numVertices, Matrix *world, uint32 flags)
 	}
 
 	uint8 *lockedvertices = lockVertices(im3dvertbuf, 0, numVertices*sizeof(Im3DVertex), D3DLOCK_DISCARD);
+	if(!lockedvertices)
+		return;
 	memcpy(lockedvertices, vertices, numVertices*sizeof(Im3DVertex));
 	unlockVertices(im3dvertbuf);
 
@@ -321,6 +328,8 @@ im3DTransform(void *vertices, int32 numVertices, Matrix *world, uint32 flags)
 void
 im3DRenderPrimitive(PrimitiveType primType)
 {
+	if(!num3DVertices)
+		return;
 	if(engine->device.getRenderState(TEXTURERASTER))
 		setPixelShader(default_tex_PS);
 	else
@@ -355,7 +364,11 @@ im3DRenderPrimitive(PrimitiveType primType)
 void
 im3DRenderIndexedPrimitive(PrimitiveType primType, void *indices, int32 numIndices)
 {
+	if(!num3DVertices || numIndices <= 0 || numIndices > NUMINDICES)
+		return;
 	uint16 *lockedindices = lockIndices(im3dindbuf, 0, numIndices*sizeof(uint16), D3DLOCK_DISCARD);
+	if(!lockedindices)
+		return;
 	memcpy(lockedindices, indices, numIndices*sizeof(uint16));
 	unlockIndices(im3dindbuf);
 

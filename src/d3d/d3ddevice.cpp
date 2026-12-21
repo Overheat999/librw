@@ -1305,7 +1305,11 @@ beginUpdate(Camera *cam)
 		d3d9Globals.present.BackBufferHeight = r.bottom;
 
 		releaseVideoMemory();
-		d3d::d3ddevice->Reset(&d3d9Globals.present);
+		HRESULT resetResult = d3ddevice->Reset(&d3d9Globals.present);
+		if(FAILED(resetResult))
+			reportFailure("Reset:resize", resetResult, "width=%u height=%u windowed=%d",
+			              d3d9Globals.present.BackBufferWidth, d3d9Globals.present.BackBufferHeight,
+			              d3d9Globals.present.Windowed);
 		restoreVideoMemory();
 	}
 
@@ -1347,7 +1351,11 @@ showRaster(Raster *raster, uint32 flag)
 	if(d3d9Globals.present.PresentationInterval != interval){
 		d3d9Globals.present.PresentationInterval = interval;
 		releaseVideoMemory();
-		d3d::d3ddevice->Reset(&d3d9Globals.present);
+		HRESULT resetResult = d3ddevice->Reset(&d3d9Globals.present);
+		if(FAILED(resetResult))
+			reportFailure("Reset:interval", resetResult, "width=%u height=%u windowed=%d",
+			              d3d9Globals.present.BackBufferWidth, d3d9Globals.present.BackBufferHeight,
+			              d3d9Globals.present.Windowed);
 		restoreVideoMemory();
 	}
 
@@ -1360,7 +1368,11 @@ showRaster(Raster *raster, uint32 flag)
 		// lost while being minimized, not reset once we're back
 		if(res == D3DERR_DEVICENOTRESET){
 			releaseVideoMemory();
-			d3d::d3ddevice->Reset(&d3d9Globals.present);
+			HRESULT resetResult = d3ddevice->Reset(&d3d9Globals.present);
+			if(FAILED(resetResult))
+				reportFailure("Reset:device-not-reset", resetResult, "width=%u height=%u windowed=%d",
+				              d3d9Globals.present.BackBufferWidth, d3d9Globals.present.BackBufferHeight,
+				              d3d9Globals.present.Windowed);
 			restoreVideoMemory();
 		}
 	}

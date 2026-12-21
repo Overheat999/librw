@@ -2,6 +2,7 @@ namespace rw {
 namespace d3d {
 
 #ifdef RW_D3D9
+void reportFailure(const char *op, HRESULT hr, const char *details, ...);
 void openIm2D(void);
 void closeIm2D(void);
 void im2DRenderLine(void *vertices, int32 numVertices, int32 vert1, int32 vert2);

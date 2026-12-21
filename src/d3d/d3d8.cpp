@@ -485,7 +485,8 @@ readAsImage(Stream *stream, int32 width, int32 height, int32 depth, int32 format
 		stream->read8(data, size);
 
 		if(ras){
-			ras->lock(i, Raster::LOCKWRITE|Raster::LOCKNOFETCH);
+			if(!ras->lock(i, Raster::LOCKWRITE|Raster::LOCKNOFETCH))
+				goto fail;
 			img->width = ras->width;
 			img->height = ras->height;
 			img->stride = img->width*img->bpp;
@@ -515,16 +516,26 @@ readAsImage(Stream *stream, int32 width, int32 height, int32 depth, int32 format
 			Raster::imageFindRasterFormat(img, format&7, &width, &height, &depth, &newformat);
 			newformat |= format & (Raster::MIPMAP | Raster::AUTOMIPMAP);
 			ras = Raster::create(width, height, depth, newformat);
-			ras->lock(i, Raster::LOCKWRITE|Raster::LOCKNOFETCH);
+			if(!ras || !ras->lock(i, Raster::LOCKWRITE|Raster::LOCKNOFETCH))
+				goto fail;
 		}
 
-		ras->setFromImage(img);
+		bool ok = ras->setFromImage(img) != nil;
 		ras->unlock(i);
+		if(!ok)
+			goto fail;
 	}
 
 	rwFree(data);
 	img->destroy();
 	return ras;
+
+fail:
+	if(ras)
+		ras->destroy();
+	rwFree(data);
+	img->destroy();
+	return nil;
 }
 
 Texture*
@@ -564,6 +575,10 @@ readNativeTexture(Stream *stream)
 		pallength = format & Raster::PAL4 ? 32 : 256;
 		if(!d3d::isP8supported){
 			tex->raster = readAsImage(stream, width, height, depth, format|type, numLevels);
+			if(!tex->raster){
+				tex->destroy();
+				return nil;
+			}
 			return tex;
 		}
 	}
@@ -572,11 +587,24 @@ readNativeTexture(Stream *stream)
 	D3dRaster *ras;
 	if(compression){
 		raster = Raster::create(width, height, depth, format | type | Raster::DONTALLOCATE, PLATFORM_D3D8);
+		if(!raster){
+			tex->destroy();
+			return nil;
+		}
 		ras = GETD3DRASTEREXT(raster);
 		allocateDXT(raster, compression, numLevels, hasAlpha);
+		if(!ras->texture){
+			raster->destroy();
+			tex->destroy();
+			return nil;
+		}
 		ras->customFormat = 1;
 	}else{
 		raster = Raster::create(width, height, depth, format | type, PLATFORM_D3D8);
+		if(!raster){
+			tex->destroy();
+			return nil;
+		}
 		ras = GETD3DRASTEREXT(raster);
 	}
 	tex->raster = raster;
@@ -592,6 +620,10 @@ readNativeTexture(Stream *stream)
 		size = stream->readU32();
 		if(i < raster->getNumLevels()){
 			data = raster->lock(i, Raster::LOCKWRITE|Raster::LOCKNOFETCH);
+			if(!data){
+				tex->destroy();
+				return nil;
+			}
 			stream->read8(data, size);
 			raster->unlock(i);
 		}else

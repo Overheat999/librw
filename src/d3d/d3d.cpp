@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
@@ -85,17 +86,51 @@ int vertFormatMap[] = {
 	-1, VERT_FLOAT2, VERT_FLOAT3, VERT_FLOAT4, VERT_ARGB, VERT_RGBA /* blend indices */
 };
 
+#ifdef RW_D3D9
+// Log only on failure. Bound repeated diagnostics when a device stays lost.
+void
+reportFailure(const char *op, HRESULT hr, const char *details, ...)
+{
+	static unsigned reports;
+	if(reports >= 64)
+		return;
+	reports++;
+	char args[256];
+	va_list ap;
+	va_start(ap, details);
+	vsnprintf(args, sizeof(args), details, ap);
+	va_end(ap);
+	HRESULT coop = d3ddevice ? d3ddevice->TestCooperativeLevel() : E_POINTER;
+	char line[512];
+	snprintf(line, sizeof(line), "pid=%lu tick=%lu %s hr=0x%08lX coop=0x%08lX %s\n",
+	         GetCurrentProcessId(), GetTickCount(), op, (unsigned long)hr, (unsigned long)coop, args);
+	OutputDebugStringA(line);
+	FILE *log = fopen("reVC_d3d9.log", "a");
+	if(log){
+		fputs(line, log);
+		fclose(log);
+	}else
+		fputs(line, stderr);
+}
+#endif
+
 void*
 createIndexBuffer(uint32 length, bool dynamic)
 {
 #ifdef RW_D3D9
-	IDirect3DIndexBuffer9 *ibuf;
-	if(dynamic)
-		d3ddevice->CreateIndexBuffer(length, D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ibuf, 0);
+	IDirect3DIndexBuffer9 *ibuf = nil;
+	HRESULT hr;
+	if(!d3ddevice)
+		hr = E_POINTER;
+	else if(dynamic)
+		hr = d3ddevice->CreateIndexBuffer(length, D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ibuf, 0);
 	else
-		d3ddevice->CreateIndexBuffer(length, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ibuf, 0);
-	if(ibuf)
-		d3d9Globals.numIndexBuffers++;
+		hr = d3ddevice->CreateIndexBuffer(length, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ibuf, 0);
+	if(FAILED(hr) || !ibuf){
+		reportFailure("CreateIndexBuffer", hr, "length=%u dynamic=%d", length, dynamic);
+		return nil;
+	}
+	d3d9Globals.numIndexBuffers++;
 	return ibuf;
 #else
 	return rwNewT(uint8, length, MEMDUR_EVENT | ID_DRIVER);
@@ -122,9 +157,15 @@ lockIndices(void *indexBuffer, uint32 offset, uint32 size, uint32 flags)
 	if(indexBuffer == nil)
 		return nil;
 #ifdef RW_D3D9
-	uint16 *indices;
+	uint16 *indices = nil;
 	IDirect3DIndexBuffer9 *ibuf = (IDirect3DIndexBuffer9*)indexBuffer;
-	ibuf->Lock(offset, size, (void**)&indices, flags);
+	HRESULT hr = ibuf->Lock(offset, size, (void**)&indices, flags);
+	if(FAILED(hr) || !indices){
+		if(SUCCEEDED(hr))
+			ibuf->Unlock();
+		reportFailure("ibuf.Lock", hr, "offset=%u size=%u flags=0x%X", offset, size, flags);
+		return nil;
+	}
 	return indices;
 #else
 	(void)offset;
@@ -149,13 +190,19 @@ void*
 createVertexBuffer(uint32 length, uint32 fvf, bool dynamic)
 {
 #ifdef RW_D3D9
-	IDirect3DVertexBuffer9 *vbuf;
-	if(dynamic)
-		d3ddevice->CreateVertexBuffer(length, D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC, fvf, D3DPOOL_DEFAULT, &vbuf, 0);
+	IDirect3DVertexBuffer9 *vbuf = nil;
+	HRESULT hr;
+	if(!d3ddevice)
+		hr = E_POINTER;
+	else if(dynamic)
+		hr = d3ddevice->CreateVertexBuffer(length, D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC, fvf, D3DPOOL_DEFAULT, &vbuf, 0);
 	else
-		d3ddevice->CreateVertexBuffer(length, D3DUSAGE_WRITEONLY, fvf, D3DPOOL_MANAGED, &vbuf, 0);
-	if(vbuf)
-		d3d9Globals.numVertexBuffers++;
+		hr = d3ddevice->CreateVertexBuffer(length, D3DUSAGE_WRITEONLY, fvf, D3DPOOL_MANAGED, &vbuf, 0);
+	if(FAILED(hr) || !vbuf){
+		reportFailure("CreateVertexBuffer", hr, "length=%u dynamic=%d fvf=0x%X", length, dynamic, fvf);
+		return nil;
+	}
+	d3d9Globals.numVertexBuffers++;
 	return vbuf;
 #else
 	(void)fvf;
@@ -183,9 +230,15 @@ lockVertices(void *vertexBuffer, uint32 offset, uint32 size, uint32 flags)
 	if(vertexBuffer == nil)
 		return nil;
 #ifdef RW_D3D9
-	uint8 *verts;
+	uint8 *verts = nil;
 	IDirect3DVertexBuffer9 *vertbuf = (IDirect3DVertexBuffer9*)vertexBuffer;
-	vertbuf->Lock(offset, size, (void**)&verts, flags);
+	HRESULT hr = vertbuf->Lock(offset, size, (void**)&verts, flags);
+	if(FAILED(hr) || !verts){
+		if(SUCCEEDED(hr))
+			vertbuf->Unlock();
+		reportFailure("vertbuf.Lock", hr, "offset=%u size=%u flags=0x%X", offset, size, flags);
+		return nil;
+	}
 	return verts;
 #else
 	(void)offset;
@@ -210,11 +263,19 @@ void*
 createTexture(int32 width, int32 height, int32 numlevels, uint32 usage, uint32 format)
 {
 #ifdef RW_D3D9
-	IDirect3DTexture9 *tex;
-	d3ddevice->CreateTexture(width, height, numlevels, usage,
+	IDirect3DTexture9 *tex = nil;
+	HRESULT hr;
+	if(!d3ddevice)
+		hr = E_POINTER;
+	else
+		hr = d3ddevice->CreateTexture(width, height, numlevels, usage,
 	                      (D3DFORMAT)format, D3DPOOL_MANAGED, &tex, nil);
-	if(tex)
-		d3d9Globals.numTextures++;
+	if(FAILED(hr) || !tex){
+		reportFailure("CreateTexture", hr, "width=%d height=%d levels=%d usage=0x%X format=0x%X",
+		              width, height, numlevels, usage, format);
+		return nil;
+	}
+	d3d9Globals.numTextures++;
 	return tex;
 #else
 	int32 w = width;
@@ -538,6 +599,10 @@ rasterCreate(Raster *raster)
 	case Raster::NORMAL:
 	case Raster::TEXTURE:
 		ret = rasterCreateTexture(raster);
+		if(!ret){
+			raster->destroy();
+			return nil;
+		}
 		break;
 
 #ifdef RW_D3D9
@@ -579,43 +644,56 @@ rasterLock(Raster *raster, int32 level, int32 lockMode)
 	if(lockMode & Raster::LOCKREAD)
 		flags |= D3DLOCK_READONLY | D3DLOCK_NO_DIRTY_UPDATE;
 	IDirect3DTexture9 *tex = (IDirect3DTexture9*)natras->texture;
-	IDirect3DSurface9 *surf, *rt;
-	D3DLOCKED_RECT lr;
-
-	switch(raster->type){
-	case Raster::NORMAL:
-	case Raster::TEXTURE: {
-		tex->GetSurfaceLevel(level, &surf);
-		natras->lockedSurf = surf;
-		HRESULT res = surf->LockRect(&lr, 0, flags);
-		assert(res == D3D_OK);
-		break;
-		}
-
-	case Raster::CAMERATEXTURE:
-	case Raster::CAMERA: {
-		if(lockMode & Raster::PRIVATELOCK_WRITE)
-			assert(0 && "can't lock framebuffer for writing");
-		if(raster->type == Raster::CAMERA)
-			rt = d3d9Globals.defaultRenderTarget;
-		else
-			tex->GetSurfaceLevel(level, &rt);
-		D3DSURFACE_DESC desc;
-		rt->GetDesc(&desc);
-		HRESULT res = d3ddevice->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &surf, nil);
-		if(res != D3D_OK)
+	IDirect3DSurface9 *surf = nil;
+	D3DLOCKED_RECT lr = {};
+	HRESULT hr;
+	if(raster->type == Raster::CAMERA)
+		surf = d3d9Globals.defaultRenderTarget; // borrowed
+	else if(raster->type == Raster::NORMAL || raster->type == Raster::TEXTURE ||
+	        raster->type == Raster::CAMERATEXTURE){
+		hr = tex ? tex->GetSurfaceLevel(level, &surf) : E_POINTER;
+		if(FAILED(hr) || !surf){
+			reportFailure("GetSurfaceLevel", hr, "type=%d level=%d", raster->type, level);
 			return nil;
-		d3ddevice->GetRenderTargetData(rt, surf);
-		natras->lockedSurf = surf;
-		res = surf->LockRect(&lr, 0, flags);
-		assert(res == D3D_OK);
-		break;
 		}
+	}else
+		return nil;
 
-	default:
-		assert(0 && "can't lock this raster type (yet)");
+	if(raster->type == Raster::CAMERA || raster->type == Raster::CAMERATEXTURE){
+		IDirect3DSurface9 *rt = surf;
+		surf = nil;
+		D3DSURFACE_DESC desc;
+		const char *op = "GetDesc";
+		hr = rt ? rt->GetDesc(&desc) : E_POINTER;
+		if(SUCCEEDED(hr)){
+			op = "CreateOffscreenPlainSurface";
+			hr = d3ddevice ? d3ddevice->CreateOffscreenPlainSurface(desc.Width, desc.Height,
+				desc.Format, D3DPOOL_SYSTEMMEM, &surf, nil) : E_POINTER;
+		}
+		if(SUCCEEDED(hr) && surf){
+			op = "GetRenderTargetData";
+			hr = d3ddevice->GetRenderTargetData(rt, surf);
+			if(FAILED(hr)){
+				surf->Release();
+				surf = nil;
+			}
+		}
+		if(raster->type == Raster::CAMERATEXTURE)
+			rt->Release();
+		if(FAILED(hr) || !surf){
+			reportFailure(op, hr, "type=%d level=%d", raster->type, level);
+			return nil;
+		}
 	}
-
+	hr = surf->LockRect(&lr, 0, flags);
+	if(FAILED(hr) || !lr.pBits){
+		if(SUCCEEDED(hr))
+			surf->UnlockRect();
+		surf->Release();
+		reportFailure("LockRect", hr, "type=%d level=%d flags=0x%lX", raster->type, level, flags);
+		return nil;
+	}
+	natras->lockedSurf = surf;
 	raster->pixels = (uint8*)lr.pBits;
 	raster->width >>= level;
 	raster->height >>= level;
@@ -641,6 +719,8 @@ rasterUnlock(Raster *raster, int32 level)
 #if RW_D3D9
 	D3dRaster *natras = GETD3DRASTEREXT(raster);
 	IDirect3DSurface9 *surf = (IDirect3DSurface9*)natras->lockedSurf;
+	if(!surf)
+		return;
 	surf->UnlockRect();
 	surf->Release();
 	natras->lockedSurf = nil;
@@ -804,7 +884,11 @@ fprintf(stderr, "%d %x\n", image->depth, format); fflush(stdout);
 
 	bool unlock = false;
 	if(raster->pixels == nil){
-		raster->lock(0, Raster::LOCKWRITE|Raster::LOCKNOFETCH);
+		if(!raster->lock(0, Raster::LOCKWRITE|Raster::LOCKNOFETCH)){
+			if(truecolimg)
+				truecolimg->destroy();
+			return 0;
+		}
 		unlock = true;
 	}
 
@@ -843,7 +927,8 @@ rasterToImage(Raster *raster)
 
 	bool unlock = false;
 	if(raster->pixels == nil){
-		raster->lock(0, Raster::LOCKREAD);
+		if(!raster->lock(0, Raster::LOCKREAD))
+			return nil;
 		unlock = true;
 	}
 
@@ -1011,6 +1096,8 @@ void
 setTexels(Raster *raster, void *texels, int32 level)
 {
 	uint8 *dst = raster->lock(level, Raster::LOCKWRITE|Raster::LOCKNOFETCH);
+	if(!dst)
+		return;
 	memcpy(dst, texels, getLevelSize(raster, level));
 	raster->unlock(level);
 }

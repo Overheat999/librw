@@ -745,7 +745,10 @@ readNativeTexture(Stream *stream)
 		// is compressed
 		assert((flags & 2) == 0 && "Can't have cube maps yet");
 		raster = Raster::create(width, height, depth, format | type | Raster::DONTALLOCATE, PLATFORM_D3D9);
-		assert(raster);
+		if(!raster){
+			tex->destroy();
+			return nil;
+		}
 		ext = GETD3DRASTEREXT(raster);
 		ext->format = d3dformat;
 		ext->hasAlpha = flags & 1;
@@ -753,14 +756,21 @@ readNativeTexture(Stream *stream)
 		                             raster->format & Raster::MIPMAP ? numLevels : 1,
 		                             0,
 		                             ext->format);
-		assert(ext->texture);
+		if(!ext->texture){
+			raster->destroy();
+			tex->destroy();
+			return nil;
+		}
 		raster->flags &= ~Raster::DONTALLOCATE;
 		ext->customFormat = 1;
 	}else if(flags & 2){
 		assert(0 && "Can't have cube maps yet");
 	}else{
 		raster = Raster::create(width, height, depth, format | type, PLATFORM_D3D9);
-		assert(raster);
+		if(!raster){
+			tex->destroy();
+			return nil;
+		}
 		ext = GETD3DRASTEREXT(raster);
 	}
 	tex->raster = raster;
@@ -778,6 +788,10 @@ readNativeTexture(Stream *stream)
 		size = stream->readU32();
 		if(i < raster->getNumLevels()){
 			data = raster->lock(i, Raster::LOCKWRITE|Raster::LOCKNOFETCH);
+			if(!data){
+				tex->destroy();
+				return nil;
+			}
 			stream->read8(data, size);
 			raster->unlock(i);
 		}else
